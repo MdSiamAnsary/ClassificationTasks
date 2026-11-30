@@ -27,3 +27,7 @@
 - _M. S. Ansary_, "__Detection of Bangla AI-Generated Texts Using a Quantum Kernel Support Vector Machine__," Applied AI Letters, vol. 7, no. 3, Art. no. e70051, 2026, doi: 10.1002/ail2.70051.
 [[Research Paper](https://onlinelibrary.wiley.com/doi/10.1002/ail2.70051)]
 [[GitHub Repository](https://github.com/MdSiamAnsary/ClassificationTasks/tree/main/AI%20Generated%20Text%20Detection/Detection%20of%20Bangla%20AI%E2%80%90Generated%20Texts%20Using%20a%20Quantum%20Kernel%20Support%20Vector%20Machine)]
+
+- _M. S. Ansary_, "__An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection__," Applied AI Letters, vol. 8, no. 1, Art. no. e70061, 2027, doi: 10.1002/ail2.70061.
+[[Research Paper](https://onlinelibrary.wiley.com/doi/10.1002/ail2.70061)]
+[[GitHub Repository](https://github.com/MdSiamAnsary/ClassificationTasks/tree/main/AI%20Generated%20Text%20Detection/An%20Empirical%20Evaluation%20of%20Newton-Step%20Machine%20Unlearning%20for%20Label-Noise%20Correction%20in%20AI-Generated%20Text%20Detection)]

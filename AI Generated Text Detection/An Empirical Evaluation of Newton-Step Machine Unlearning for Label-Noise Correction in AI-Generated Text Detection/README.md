@@ -1,6 +1,6 @@
 # Code and Documentation
 
-Code for "An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection" (Applied AI Letters, 2027). The code uses `dataset.csv` (DAIGT V2, 44,868 essays).
+Code for "An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection" (Applied AI Letters, 2027) [[Research Paper](https://onlinelibrary.wiley.com/doi/10.1002/ail2.70061)]. The code uses `dataset.csv` (DAIGT V2, 44,868 essays).
 
 ## How to run
 

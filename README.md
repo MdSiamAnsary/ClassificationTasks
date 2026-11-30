@@ -30,6 +30,10 @@
 [[Research Paper](https://onlinelibrary.wiley.com/doi/10.1002/ail2.70051)]
 [[GitHub Repository](https://github.com/MdSiamAnsary/ClassificationTasks/tree/main/AI%20Generated%20Text%20Detection/Detection%20of%20Bangla%20AI%E2%80%90Generated%20Texts%20Using%20a%20Quantum%20Kernel%20Support%20Vector%20Machine)]
 
+- _M. S. Ansary_, "__An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection__," Applied AI Letters, vol. 8, no. 1, Art. no. e70061, 2027, doi: 10.1002/ail2.70061.
+[[Research Paper](https://onlinelibrary.wiley.com/doi/10.1002/ail2.70061)]
+[[GitHub Repository](https://github.com/MdSiamAnsary/ClassificationTasks/tree/main/AI%20Generated%20Text%20Detection/An%20Empirical%20Evaluation%20of%20Newton-Step%20Machine%20Unlearning%20for%20Label-Noise%20Correction%20in%20AI-Generated%20Text%20Detection)]
+
 ### Spear Phishing Email Detection [[Repository](https://github.com/MdSiamAnsary/ClassificationTasks/tree/main/Spear%20Phishing%20Email%20Detection/)]
 - _M. S. Ansary_, "__Machine Learning-based Detection of Spear Phishing Emails__," International Journal of Computer Applications, vol. 187, no. 24, pp. 15-20, Jul. 2025, doi: 10.5120/ijca2025925421.
 [[Research Paper](https://www.ijcaonline.org/archives/volume187/number24/machine-learning-based-detection-of-spear-phishing-emails/)]
