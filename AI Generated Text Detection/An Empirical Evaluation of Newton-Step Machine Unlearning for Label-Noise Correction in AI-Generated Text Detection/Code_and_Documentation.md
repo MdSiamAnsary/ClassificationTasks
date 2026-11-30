@@ -1,310 +1,50 @@
 # Code and Documentation
 
-**Paper:** Md. Siam Ansary, "An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection", *Applied AI Letters* 8 (2027): e70061. https://doi.org/10.1002/ail2.70061
+Code for "An Empirical Evaluation of Newton-Step Machine Unlearning for Label-Noise Correction in AI-Generated Text Detection" (Applied AI Letters, 2027). The code uses `dataset.csv` (DAIGT V2, 44,868 essays).
 
-**Corpus:** DAIGT V2 Train Dataset (`dataset.csv`, 44,868 essays).
-
-This file documents the study and contains the complete Python code that reproduces every table and figure in the paper. The code is listed in full in Part B. Part C has a small script that writes those listings to `.py` files. The experiments have not been run at full scale. Section A.10 describes the checks that were run.
-
----
-
-## Contents
-
-- **Part A: Documentation**
-  - A.1 What the study asks
-  - A.2 Dataset
-  - A.3 Representation and detector
-  - A.4 Unlearning targets and Newton-step updates
-  - A.5 Baselines
-  - A.6 Estimating the forget set (confident learning)
-  - A.7 Evaluation measures and statistics
-  - A.8 Experimental protocol, seeds and the experiment-to-table map
-  - A.9 Installation, running, outputs
-  - A.10 Verification already done
-  - A.11 Implementation choices where the paper leaves room
-  - A.12 Reference values from the paper
-- **Part B: Code** (`config.py`, `data.py`, `features.py`, `detector.py`, `unlearning.py`, `baselines.py`, `noise.py`, `metrics.py`, `stats.py`, `mia.py`, `certification.py`, `experiments.py`, `run.py`, `requirements.txt`)
-- **Part C: Extracting the code from this file**
-
----
-
-# Part A: Documentation
-
-## A.1 What the study asks
-
-Supervised detectors of AI-generated text take their labels from provenance metadata: an essay counts as "AI" because a generation script produced it. Errors in such labels arrive in batches (a misconfigured generation job, a scrape that mixes edited and unedited outputs), and they are usually found only after the detector has been deployed. The paper does **not** propose a new unlearning algorithm. It asks an applied question: when label errors are found in the training corpus of a deployed detector, how well do Newton-step updates work as a maintenance-time correction, and when are they preferable to retraining?
-
-The setting is deliberately simple and convex: an L2-regularised logistic regression with an intercept on a frozen TF-IDF → truncated-SVD representation (d = 301). Because the exact retrain is cheap, **every approximate update is compared with its exact target**, not with a proxy.
-
-The study's contributions:
-- It separates **deletion** (exact retrain on D∖S) from **label correction** (exact retrain on D̃, where the labels in S are replaced by verified labels). Each is compared with its own exact retrain.
-- It states the **unlearning boundary** explicitly. Updates act on the classifier over a frozen, label-independent representation, and Section 6.9 measures what deleted essays leave in that representation.
-- It evaluates five noise types: uniform, class-conditional (AI→human, human→AI), source-concentrated, prompt-concentrated and instance-dependent. It also tests generalisation by holding out generators and prompts, and it uses forget sets estimated by confident learning.
-- It compares against strong baselines: warm-started retrain, multi-step Newton, a diagonal-Hessian update, tuned gradient ascent, NegGrad+, retain-set and forget-set fine-tuning. Comparisons use paired equivalence tests with Holm control.
-- It includes an illustrative certified-removal calculation and a LiRA membership attack.
-
-## A.2 Dataset
-
-| Item | Value (re-counted from the attached `dataset.csv`) |
-|---|---|
-| Rows | 44,868 |
-| Columns | `text`, `label`, `prompt_name`, `source`, `RDizzl3_seven` |
-| Human (label 0) | 27,371 (25,996 `persuade_corpus` + 1,375 `train_essays`) |
-| AI (label 1) | 17,497 (includes 3 `train_essays` rows labelled AI) |
-| Prompts / source identifiers | 15 / 17 |
-| Missing values / exact duplicate texts | 0 / 0 |
-
-Generator families (Table 1; used for leave-one-generator-out):
-
-| Family | Source identifiers (essays) | Total |
-|---|---|---|
-| Human | persuade_corpus 25,996; train_essays 1,375 | 27,371 |
-| GPT | chat_gpt_moth 2,421; radekgpt4 200 | 2,621 |
-| Llama-2 | llama2_chat 2,421; llama_70b_v1 1,172; NousResearch/Llama-2-7b-chat-hf 400 | 3,993 |
-| Mistral-7B | mistral7binstruct_v1 2,421; mistral7binstruct_v2 2,421; mistralai/Mistral-7B-Instruct-v0.1 400 | 5,242 |
-| Falcon-180B | falcon_180b_v1 1,055 | 1,055 |
-| PaLM | kingki19_palm 1,384; palm-text-bison1 349 | 1,733 |
-| Claude | darragh_claude_v6 1,000; darragh_claude_v7 1,000 | 2,000 |
-| Cohere | cohere-command 350 | 350 |
-| Undocumented | radek_500 500; train_essays (label 1) 3 | 503 |
-
-**Checksum.** The paper's Data Availability Statement lists the SHA-256 `f0c81260…c65e565c`. The attached file hashes to `737a355e…bc667bc7`, but every count above matches the paper exactly. The file is probably the same corpus saved with different bytes (for example, different quoting or line endings). `data.py` therefore only warns on a mismatch; use `--no-checksum` to skip the hash.
-
-**Partitions.** Five repetitions s = 1…5 use seed s−1. Each draws a label-stratified 80/20 train/test split, then a label-stratified 90/10 train/validation split of the training part with the same seed. This gives **32,304 train / 3,590 validation / 8,974 test** essays. All 15 prompts and 17 sources occur in every training and test partition. The validation set has clean labels and is used only to tune the heuristic baselines.
-
-**Near-duplicates (Section 3).** For the first split, the paper computes each test essay's maximum TF-IDF cosine similarity to any training essay. 359 test essays (4.0%) have a neighbour at ≥ 0.9 and 31 at ≥ 0.99. All of them are human essays, and none has a neighbour with a different label. Removing them changes every model's accuracy by ≤ 0.04 pp.
-
-**Licensing.** The PERSUADE essays are licensed CC BY-NC-SA 4.0. Use the corpus for non-commercial research only, and do not redistribute the essays.
-
-## A.3 Representation and detector
-
-**Representation (frozen, label-independent; Section 4.2).** The pipeline is fitted once, on the training texts only:
-1. `TfidfVectorizer(max_features=30000, ngram_range=(1,2), sublinear_tf=True, min_df=3, stop_words="english")`
-2. `TruncatedSVD(n_components=300, random_state=s-1)`
-3. L2 normalisation to unit Euclidean norm
-4. `StandardScaler`
-5. Append a constant 1 for the intercept, so **d = 301**.
-
-**Detector (Equation 1).** With $y_i\in\{-1,+1\}$ and $R=\mathrm{diag}(1,\dots,1,0)$ (intercept unpenalised):
-
-$$J_D(\theta)=\frac1n\sum_{i=1}^n\log\left(1+e^{-y_i x_i^\top\theta}\right)+\frac{\lambda}{2}\lVert R\theta\rVert_2^2,\qquad \lambda=10^{-3}.$$
-
-Gradient: $\nabla J_D=-\frac1n\sum_i y_i\,\sigma(-y_i x_i^\top\theta)\,x_i+\lambda R\theta$. Hessian: $H_D(\theta)=\frac1n\sum_i\sigma(x_i^\top\theta)\{1-\sigma(x_i^\top\theta)\}x_i x_i^\top+\lambda R$. The Hessian **does not depend on the labels**. Training uses L-BFGS-B to a projected-gradient tolerance of $10^{-10}$, cold-started from zero.
-
-## A.4 Unlearning targets and Newton-step updates
-
-Let $S\subset D$, $|S|=k$, be the training examples whose labels are later found to be wrong, and let $\theta^*$ be the deployed (noisy) parameters.
-
-- **Deletion target** $\theta^*_{\text{del}}$: exact retrain on $D\setminus S$ (the *retained set*).
-- **Correction target** $\theta^*_{\text{cor}}$: exact retrain on $\tilde D$, where $D$'s labels in $S$ are replaced by the verified ones. $n$ is unchanged.
-
-**Newton deletion (Equation 2; Guo et al. 2020):**
-
-$$\theta^- = \theta^* + H_{D\setminus S}(\theta^*)^{-1}\,\frac{k\lambda R\theta^*+\sum_{i\in S}\nabla\ell_i(\theta^*)}{n-k}.$$
-
-The sum $\sum_{i\in D}\sigma'_i x_i x_i^\top$ is cached at training time. $H_{D\setminus S}$ is then obtained by subtracting the $k$ forget-set terms, so the update needs only the forget set and costs $O(kd^2+d^3)$, independent of $n$.
-
-**Newton correction (Equation 3; remove-then-add, Warnecke et al. 2023):**
-
-$$\tilde\theta=\theta^*-H_D(\theta^*)^{-1}\frac1n\sum_{i\in S}\left[\nabla\ell(x_i,\tilde y_i;\theta^*)-\nabla\ell(x_i,y_i;\theta^*)\right],$$
-
-which for flipped labels reduces to $\tilde\theta=\theta^*+H_D(\theta^*)^{-1}\frac1n\sum_{i\in S}\tilde y_i x_i$. The cached Hessian is used as is.
-
-**Multi-step variants.** Further full Newton iterations on the target objective, each needing a pass over the target data. The paper reports 1, 2, 3 and 5 steps.
-
-**Diagonal-Hessian update.** Equations (2)/(3) with $H$ replaced by its diagonal, an influence-function-style approximation.
-
-**Unlearning boundary.** Every update changes classifier parameters over a frozen representation.
-- **Correction:** the representation contains nothing about the labels, so the exact correction retrain is also the full-pipeline retrain.
-- **Deletion:** the texts in S still shape the vocabulary, IDF weights, SVD basis and scaler. Section 6.9 quantifies this trace.
-
-**Formal certification (Section 4.5, Appendix A).** Certification uses the perturbed objective $L_b(\theta;D)=\sum_i\ell_i+\frac{\lambda n}{2}\lVert R\theta\rVert^2+b^\top\theta$ with $b\sim\mathcal N(0,\sigma^2I)$. The data-dependent residual bound is $\beta=\gamma\lVert X\rVert_2\lVert Xv\rVert_4^2$ with $\gamma=1/4$, where $v$ is the Newton step and $\lVert X\rVert_2$ is computed exactly from $\lambda_{\max}(X^\top X)$. The certificate is $\varepsilon=c\beta/\sigma$ with $c=\sqrt{2\ln(1.5/\delta)}\approx4.88$ for $\delta=10^{-5}$. A tighter constant, $\gamma/2$ with $\gamma=1/(6\sqrt3)$, divides ε by about 5.2. This applies to **deletion only**, and the paper treats it as an *illustrative* calculation. All other experiments use $b=0$.
-
-## A.5 Baselines
-
-All are tuned by grid search on the **clean validation log-loss**, which a practitioner can compute without the exact retrain. Appendix B shows the full grids.
-
-| Baseline | Update | Grid |
-|---|---|---|
-| Exact retrain, cold | L-BFGS-B from zero on each target | n/a |
-| Exact retrain, warm | L-BFGS-B from θ* (reaches the exact solution) | n/a |
-| Diagonal-Hessian | Eq. 2/3 with diag(H) | n/a |
-| GA, first version | ascent on mean forget-set loss, training labels | lr 0.05 × 15 steps |
-| GA, tuned | same | lr {0.01,0.03,0.1,0.3,1,3,10} × steps {1,3,10,30,100} |
-| NegGrad+ | descent on J_{D∖S} − α·(mean forget loss) | lr {0.3,1,3} × steps {30,100,300} × α {0.01,0.05,0.2} |
-| Retain-set FT | full-batch GD on J_{D∖S} from θ* | lr {1,3,10} × steps {10,30,100,300} |
-| Forget-set FT (correction) | descent on mean forget loss, corrected labels | lr as GA × steps {1,3,10,30,100,300} |
-
-The paper reports these selections: GA lr 3 with 1 step in all splits; retain FT lr 10 with 300 steps; NegGrad+ lr 3, α = 0.01, 100 or 300 steps; forget FT 100 or 300 steps at lr 1 or 3. SCRUB and the projective residual update are not re-implemented, because in d = 301 the exact Newton step they approximate is itself affordable.
-
-## A.6 Estimating the forget set (confident learning)
-
-In practice S is not given. Five-fold out-of-fold probabilities from the same detector, trained on the noisy labels, are passed to `cleanlab.filter.find_label_issues` with default settings. The flagged set Ŝ is then deleted, or relabelled by flipping. This is applied to uniform and instance-dependent 5% noise in every split, and once to the **original** labels of split 1 without injected noise.
-
-## A.7 Evaluation measures and statistics
-
-**Detection (test set):** accuracy, and precision, recall and F1 for the AI class, plus ROC AUC.
-
-**Fidelity to the exact target $\theta^*_t$:**
-- parameter distance $\lVert\theta-\theta^*_t\rVert_2$
-- residual $\lVert\nabla J_t(\theta)\rVert_2$ (mean form; zero at the target)
-- test disagreement rate
-- forget-set agreement (fraction of S where the method's and target's predictions agree)
-- gap closed $=100(1-\lVert\theta-\theta^*_t\rVert/\lVert\theta^*-\theta^*_t\rVert)$
-
-**Residual memorisation:** corrupted-label confidence (CC), the mean predicted probability of the wrong training label over S.
-
-**Paired statistics against the exact target.** Let *b* be the number of test essays the method classifies correctly and the target does not, *c* the reverse, and N = 8,974.
-- McNemar's test: exact binomial when b + c < 25, otherwise χ² with continuity correction.
-- Paired difference $\hat\Delta=(b-c)/N$ with a 90% **Tango score interval**. The statistic is
-  $Z(\Delta_0)=\dfrac{b-c-N\Delta_0}{\sqrt{N\{2\tilde q(\Delta_0)+\Delta_0(1-\Delta_0)\}}}$, where $\tilde q=\{-B+(B^2-8NC)^{1/2}\}/(4N)$, $B=-(b+c)+(2N-b+c)\Delta_0$ and $C=-c\Delta_0(1-\Delta_0)$.
-- **TOST** equivalence: $p=\max\{1-\Phi(Z(-\Delta_m)),\ \Phi(Z(\Delta_m))\}$, at margin Δm = 0.25 pp (and 0.1 pp).
-- **Holm** adjustment within each family (the five splits of one method in one experiment). Equivalence is declared when the Holm-adjusted TOST p < 0.05.
-- With b = c = 0 the interval is ±z²/(N+z²) = ±0.030 pp.
-
-**Membership inference (LiRA).**
-- 64 shadow detectors are trained on the retained set plus an independent random half of S, using the corrupted labels.
-- The statistic is the corrupted-label logit $y_i x_i^\top\theta$.
-- Gaussians are fitted per example to IN and OUT shadow values, with pooled variances, giving a likelihood ratio.
-- Five target models are trained on the retained set plus a fresh half S_in. Each is attacked before unlearning and again after every method removes S_in.
-- AUC 0.5 means the removed essays look like essays never trained on. An AUC well **below** 0.5 is also a departure from exact unlearning.
-
-## A.8 Experimental protocol, seeds and the experiment-to-table map
-
-**Seeds (Appendix H).**
-
-| Random choice | Seed |
-|---|---|
-| Split s (train/test, then train/val) | s−1 |
-| Truncated SVD | random_state s−1 |
-| Uniform noise at rate r in split s | NumPy `RandomState(10000(s−1) + round(1000r))`, flipping round(r·n) labels without replacement |
-| Structured condition j | 20000 + 100(s−1) + j |
-| Held-out fold f | 30000 + f |
-| Shadow halves (membership) | 123 |
-| Target halves (membership) | 1000–1004 |
-| Certification perturbation b | 7 |
-
-**Noise conditions** (k = 1,615 = 5% unless stated):
-
-| Condition | What is wrong |
-|---|---|
-| Uniform | k random training labels flipped |
-| Noise sweep | rates 0.5, 1, 2, 5, 10, 15, 20% → k = 162, 323, 646, 1615, 3230, 4846, 6461 |
-| AI → human | k AI essays relabelled human |
-| Human → AI | k human essays relabelled AI |
-| Source-concentrated | every training essay of `mistral7binstruct_v2` relabelled human (k = size of that source) |
-| Prompt-concentrated | k flips drawn only from prompt "Car-free cities" |
-| Instance-dependent | the k essays closest to the clean model's decision boundary |
-
-**Distribution shift (Section 6.6).** The representation is refitted on each fold's training texts, and 5% uniform noise is injected.
-- **LOGO:** all AI essays of one generator family (the 7 in Table 1) are removed from training. They form the AI part of the test set, together with a held-out 20% of the human essays. The undocumented group always stays in training.
-- **LOPO:** all essays of one prompt (15 folds) form the test set.
-
-**Experiment → paper → command → output**
-
-| Command | Paper | Output files (under `results/`) |
-|---|---|---|
-| `dataset` | Section 3, Table 1, Tables D1–D2 | `dataset/facts.json`, `table1_*.csv`, `tableD1_*`, `tableD2_*` |
-| `uniform` | Sections 6.1–6.3, Tables 2, 3, B1–B4, C1–C2 | `uniform/summary.csv`, `per_split.csv` (b, c, p-values, CIs, Holm), `appB_grid_*`, `preds_split*.npz` |
-| `neardup` | Section 3 near-duplicates (run after `uniform`) | `neardup/summary.csv`, `accuracy_without_neardups.csv` |
-| `sweep` | Section 6.4, Table 4, Figure 1 | `noise_sweep/table4.csv`, `summary.csv` |
-| `structured` | Section 6.5, Table 5 | `structured/table5.csv`, `summary.csv` |
-| `logo` | Section 6.6, Table 6 | `logo/table6.csv` |
-| `lopo` | Section 6.6, Table E1 | `lopo/tableE1.csv` |
-| `confident` | Section 6.7, Table 7 | `confident/per_split.csv`, `original_labels_flagged.csv`, `original_labels_summary.json` |
-| `mia` | Section 6.8 | `mia/summary.csv`, `per_target.csv` |
-| `representation` | Section 6.9 | `representation/summary.csv`, `per_split.csv` |
-| `certification` | Section 6.10, Table 8, Table F1 | `certification/table8_sigma.csv`, `table8_batch.csv`, `tableF1_sequential.csv` |
-| `timing` | Section 6.11, Table G1 | `timing/tableG1.csv`, `representation_fit.csv` |
-
-In `uniform/summary.csv`, the column names map to Table 3 as follows:
-
-| Column | Table 3 meaning |
-|---|---|
-| `delta_pp_mean` | ΔAcc |
-| `disagreement_mean` × 100 | Disagr. % |
-| `param_dist_mean` | ‖Δθ‖ |
-| `residual_mean` | Resid. |
-| `forget_agreement_mean` | FA |
-| `corrupted_conf_mean` | CC |
-| `mcnemar_sig` | McN. |
-| `equiv_0.25pp` | Eq. |
-| `seconds_mean` | Time |
-
-Figure 1 plots `gap_closed_newton1_pct` ± `gap_closed_newton1_sd` from `table4.csv` against the noise rate.
-
-## A.9 Installation, running, outputs
+## How to run
 
 ```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt                        # versions as reported in Section 5
-# put dataset.csv next to run.py (or pass --data PATH)
-python run.py --data dataset.csv all                   # every experiment, in dependency order
-python run.py --data dataset.csv uniform neardup       # or any subset
-python run.py --data dataset.csv --quick all           # smoke test: 6000-essay subsample, small settings
+pip install -r requirements.txt
+python run.py --data dataset.csv all                  # every experiment
+python run.py --data dataset.csv uniform sweep        # or selected experiments
+python run.py --data dataset.csv --quick all          # fast smoke test on a 6,000-essay sample
 ```
 
-Notes:
-- `run.py` fixes BLAS to **one thread**, as in the paper. Remove those lines if you only care about the numbers and not the timings.
-- Feature matrices are cached in `cache/` (`cache_quick/` for `--quick`). Delete the cache if you change the dataset or the representation settings.
-- `--quick` writes to `results_quick/`. Its numbers are **not** comparable with the paper.
-- The paper's machine was a 2-core Xeon at 2.10 GHz with 7 GB RAM, Python 3.13, NumPy 2.5.3/OpenBLAS 0.3.34, SciPy 1.18.1, scikit-learn 1.9.1, statsmodels 0.15.0 and cleanlab 2.9.0. A full `all` run has not been timed for this document. The dominant costs are about 20 representation fits of roughly 22 s each (splits, held-out folds, Section 6.9), the NegGrad+ grid (~26 s per tuning), 64 shadow fits and the d = 1001 timing configuration. Expect on the order of an hour or two on a similar machine.
-- `stats.py` also works as a standalone script, which the paper promises in Appendix C. Example: `python stats.py --b 4 --c 17 --N 8974` prints McNemar, the 90% score interval and the TOST p-values from discordant counts.
+- Results are written as CSV files to `results/`, one folder per experiment. Feature matrices are cached in `cache/`.
+- Experiment names: `dataset`, `uniform`, `neardup`, `sweep`, `structured`, `logo`, `lopo`, `confident`, `mia`, `representation`, `certification`, `timing`. Run `neardup` after `uniform`.
+- `--no-checksum` skips the SHA-256 check of the dataset. The code only warns if the hash differs.
 
-## A.10 Verification already done
+## Files
 
-- **Statistics match Appendix C exactly.** For split 1, Newton 1-step, deletion, the paper reports (b, c) = (4, 17). `stats.py` gives exact McNemar p = 0.007 and a 90% CI of [−0.241, −0.065] pp. The Holm-adjusted TOST p-values for the five splits are 0.057, 0.057, 0.015, 5.8×10⁻⁴ and 0.015, and the Holm-adjusted McNemar p-values are 0.036, 0.190, 0.193, 0.804 and 0.141. All of these are as printed in Table C1. b = c = 0 gives ±0.030 pp and a Holm TOST p of 5.3×10⁻⁶.
-- **Dataset counts** were re-checked against the attached file (A.2).
-- **Smoke test.** Every experiment was run end to end with `--quick` (6,000 essays, d = 51, three splits) to catch errors. The qualitative pattern already appeared on the subsample. One Newton step closed about 37% of the parameter gap at 5% noise (paper: 36%). Two, three and five steps converged to the exact retrain. Concentrated noise was far more damaging than uniform noise. The β bound grew faster than linearly with batch size. These are **not** results and should not be reported.
-
-## A.11 Implementation choices where the paper leaves room
-
-These are the places where the code had to pick one reading of the paper. Each is a one-line change in `config.py` or the named function.
-
-1. **Structured-noise seed index j** (`config.STRUCTURED_J_OFFSET`). The paper says "j the index of the condition in the order of Section 5". The code uses 0-based j: AI→human 0, human→AI 1, source 2, prompt 3, instance-dependent 4. Set the offset to 1 for 1-based. Only the class-conditional and prompt conditions are random; source-concentrated and instance-dependent are deterministic.
-2. **Prompt-concentrated flips** are drawn from all essays of the prompt and flip whichever label they carry (both directions).
-3. **LiRA variance pooling** (`mia.LiRA`). The code uses per-example IN/OUT means with IN and OUT variances pooled across examples, which is the fixed-variance LiRA.
-4. **NegGrad+** is implemented as descent on $J_{D\setminus S}(\theta)-\alpha\cdot\overline{\ell}_S(\theta)$. GA and forget-set fine-tuning use the *unregularised* mean forget-set loss.
-5. **Lower half of Table 8** (`certification.batch_table`). β for the first m essays of S is computed on the unperturbed deployed model, and ε is reported at σ = 10. The paper's two ε values at σ = 10 for m = 1615 differ slightly (8,554 vs 8,955), which suggests exactly this.
-6. **Sequential removal (Table F1)** follows Algorithm 1 of Guo et al. Each step uses Δ from the removed batch at the current θ and recomputes the Hessian on the current retained set. Batch sizes are round(k/q) for q ∈ {1, 4, 16, 62}, which gives batches of 1615, 404, 101 and 26 essays (1, 4, 16 and 63 steps) for k = 1615.
-7. **Held-out folds** draw a 10% validation split from each fold's training part, stratified by label with the fold seed, for tuning gradient ascent. The fold seed also drives the human 80/20 split (LOGO), the SVD and the noise draw.
-8. **Confident-learning folds** use `StratifiedKFold(5, shuffle=True, random_state=s-1)`.
-9. **Timing subsets (Table G1)** take the first n rows of a fixed permutation (seed 0) of split 1's training set, then flip 5% of them uniformly.
-10. **Multi-step timings** add the wall-clock of each extra Newton iteration to the median time of the cached first step.
-
-## A.12 Reference values from the paper (for checking a full run)
-
-| Quantity | Paper |
+| File | Purpose |
 |---|---|
-| 5% uniform: noisy / exact deletion accuracy | 0.9916 / 0.9934 (−0.19 pp) |
-| Newton 1 step: accuracy, gap closed, residual, CC | 0.9925, 36%, 0.019, 0.044 (noisy CC 0.085, exact 0.020) |
-| Newton 2 / 3 / 5 steps | 70% / 92% of gap closed; 5 steps within 10⁻⁶ |
-| Equivalence ±0.25 pp (Holm): N1 / N2 / N3 | 3/5, 5/5, 5/5 (N3 also 5/5 at ±0.1 pp) |
-| Diagonal Hessian | −0.16 pp, 26% of gap closed |
-| GA tuned / NegGrad+ tuned | −0.36 pp, ‖Δθ‖ 1.16 / −0.04 pp, ‖Δθ‖ 2.50 |
-| Times (Table 3) | Newton-1 8.5 ms; cold retrain 0.31 s; warm 0.23 s; N2 0.17 s; N3 0.32 s |
-| Noise sweep, N1 gap closed | 70% (0.5%), 49% (2%), 36% (5%), 26% (20%) |
-| Source-concentrated (Mistral-7B v2) | noisy recall on source 0.354; exact deletion 0.936; exact correction 0.966; N1 correction 0.987 (overshoots), ρ = 0.99 |
-| LOGO mean held-out recall | noisy 0.863, exact 0.911, N1 0.887, N2 0.902 |
-| LOPO mean held-out accuracy | exact 0.940 (min 0.822, "A Cowboy Who Rode the Waves") |
-| Confident learning, uniform | Ŝ ≈ 1,547, precision 0.961, recall 0.921 |
-| Confident learning, instance-dependent | Ŝ ≈ 64, recall 0.037 |
-| Confident learning, original labels (split 1) | 8 essays flagged, all labelled AI |
-| LiRA AUC | before 0.721; exact 0.491; N1 0.571; N2 0.512; diag 0.510; GA 0.439; NegGrad+ 0.433 |
-| Representation trace | 523 vocabulary terms differ; median IDF change 0.25% (max 2.9%); CKA 0.898; full-pipeline acc 0.9937 vs frozen 0.9934 |
-| Certification | ‖X‖₂ = 248.95 (split 1); β = 1.8×10⁴ for k = 1615; single essay at σ = 10: ε ≈ 1.9 (tight ≈ 0.4) |
-| Timing at n = 32,304, d = 301 | cold 209 ms, warm 203 ms, cached N1 7.1 ms, uncached 132 ms, cache 123 ms |
-
----
-
-# Part B: Code
-
-Put all files in one folder together with `dataset.csv`, or extract them with the script in Part C.
+| `config.py` | All settings and seeds |
+| `data.py` | Loading the dataset, splits, held-out folds |
+| `features.py` | TF-IDF → SVD → normalise → standardise representation |
+| `detector.py` | Logistic-regression detector |
+| `unlearning.py` | Newton-step deletion and correction |
+| `baselines.py` | Gradient-based unlearning baselines |
+| `noise.py` | Label-noise generators |
+| `metrics.py` | Evaluation measures |
+| `stats.py` | Paired statistical tests |
+| `mia.py` | Membership inference attack |
+| `certification.py` | Certified-removal calculation |
+| `experiments.py` | All experiments |
+| `run.py` | Command-line entry point |
 
 
-## B.1 `config.py`
+## `config.py`
 
-All settings: paths, partitions, representation, detector, noise, grids, statistics, seeds.
+Holds every setting in one place:
+- file paths
+- split sizes (80/20 train/test, then 90/10 train/validation)
+- TF-IDF and SVD parameters (30,000 terms, 300 dimensions)
+- regularisation strength λ = 10⁻³
+- noise rates and structured-noise conditions
+- baseline tuning grids, statistical margins and seeds
+
+The block at the end shrinks all settings when `--quick` is used.
 
 ```python
 """Experiment configuration (Sections 3-5 and Appendix H of the paper)."""
@@ -428,9 +168,12 @@ if QUICK:
     SPLIT_SEEDS = [0, 1, 2]
 ```
 
-## B.2 `data.py`
+## `data.py`
 
-Loading and checksum, Table 1 composition, five repeated splits, LOGO/LOPO folds.
+- `load_dataset` reads the CSV, checks the SHA-256 and adds two columns: `y` (labels as −1/+1) and `family` (generator family).
+- `make_split` produces the train/validation/test indices for one seed.
+- `logo_fold` and `lopo_fold` build the leave-one-generator-out and leave-one-prompt-out folds.
+- `composition` and `partition_tables` count essays per source and per prompt.
 
 ```python
 """Loading DAIGT V2, checksum, composition tables and the five repeated splits (Section 3, App. D/H)."""
@@ -540,9 +283,9 @@ def lopo_fold(df, prompt, fold_index):
     return tr, va, test, rng_seed
 ```
 
-## B.3 `features.py`
+## `features.py`
 
-Frozen TF-IDF → SVD → L2 → standardise → intercept representation.
+`Representation` fits TF-IDF → truncated SVD → L2 normalisation → standardisation on the training texts only, then appends a column of ones for the intercept. The representation is fitted once and kept frozen. `split_features` fits it for one split and caches the resulting matrices.
 
 ```python
 """Frozen, label-independent representation: TF-IDF -> truncated SVD -> L2 norm -> standardise -> [x, 1]
@@ -613,9 +356,12 @@ def split_features(df, split, seed, svd_dim=C.SVD_DIM, cache_key=None):
     return Xtr, Xva, Xte, rep
 ```
 
-## B.4 `detector.py`
+## `detector.py`
 
-L2 logistic regression with unpenalised intercept: objective, gradient, Hessian, L-BFGS-B fit.
+L2-regularised logistic regression; the intercept is not penalised.
+- `objective` returns the mean loss and its gradient. The optional `b` adds the random perturbation used for certification.
+- `hessian_sum` returns the label-independent sum Σσ'xxᵀ. This is the quantity cached at training time.
+- `fit` trains with L-BFGS-B to a gradient tolerance of 10⁻¹⁰, from zero or from a given starting point (warm start).
 
 ```python
 """L2-regularised logistic regression with an unpenalised intercept (Section 4.3, Equation 1).
@@ -716,9 +462,15 @@ def log_loss(theta, X, y):
     return float(np.logaddexp(0.0, -y * (X @ theta)).mean())
 ```
 
-## B.5 `unlearning.py`
+## `unlearning.py`
 
-Newton deletion (Eq. 2), Newton correction (Eq. 3), cached Hessian, multi-step and diagonal variants.
+The unlearning updates:
+- `HessianCache` stores the Hessian sum of the deployed model.
+- `newton_delete` (Eq. 2) removes the forget set. It subtracts the forget-set terms from the cached Hessian, so it needs only the forget set, not the retained data.
+- `newton_correct` (Eq. 3) relabels the forget set using the unchanged cached Hessian.
+- `diagonal=True` gives the diagonal-Hessian variant.
+- `newton_iterations` runs further full Newton steps on the target objective (the 2-, 3- and 5-step variants).
+- `residual` returns the gradient norm of the target objective, which is zero at the exact retrain.
 
 ```python
 """Newton-step unlearning (Section 4.4, Appendix A).
@@ -805,9 +557,15 @@ def residual(theta, X_t, y_t, lam=C.LAMBDA, b=None):
     return float(np.linalg.norm(gradient(theta, X_t, y_t, lam, b)))
 ```
 
-## B.6 `baselines.py`
+## `baselines.py`
 
-Gradient ascent, NegGrad+, retain-set and forget-set fine-tuning with validation-log-loss tuning.
+Gradient-based baselines, all written as `theta <- theta - lr * direction`:
+- gradient ascent (`ga`)
+- NegGrad+ (`neggrad`)
+- retain-set fine-tuning (`retain_ft`)
+- forget-set fine-tuning with corrected labels (`forget_ft`)
+
+`tune` tries every configuration in the grid and keeps the one with the lowest log-loss on the clean validation set. It also records the distance to the exact retrain, but only for analysis; that distance is never used for selection. `timed_rerun` times the selected configuration.
 
 ```python
 """Heuristic unlearning baselines (Section 4.6, Appendix B), tuned on the clean validation log-loss.
@@ -900,9 +658,14 @@ def timed_rerun(kind, theta0, cfg, reps=C.UPDATE_TIMING_REPS, **data):
     return theta, float(np.median(times))
 ```
 
-## B.7 `noise.py`
+## `noise.py`
 
-Uniform and structured label-noise generators.
+Each function returns the indices S of the training labels to corrupt; `flip` then corrupts them.
+- `uniform`: random flips with the seed formula from the paper.
+- `class_conditional`: AI→human or human→AI.
+- `source_concentrated`: one generator source relabelled human.
+- `prompt_concentrated`: flips drawn from one prompt.
+- `instance_dependent`: the essays closest to the clean model's decision boundary.
 
 ```python
 """Label-noise generators (Section 5, seeds as in Appendix H).
@@ -972,9 +735,12 @@ def make_structured(condition, y, X, sources, prompts, split_seed, theta_clean, 
     raise ValueError(condition)
 ```
 
-## B.8 `metrics.py`
+## `metrics.py`
 
-Detection, fidelity and residual-memorisation measures.
+- `detection` returns accuracy, precision, recall, F1 for the AI class, and ROC AUC.
+- `fidelity` compares a model with its exact target: parameter distance, gradient residual, test disagreement, forget-set agreement, and confidence on the corrupted labels.
+- `gap_closed` returns the percentage of the parameter gap removed by an update.
+- `group_accuracy` and `group_recall` score subgroups, such as one source, one prompt or a held-out generator.
 
 ```python
 """Evaluation measures (Section 4.8): detection, fidelity to the exact target, residual memorisation."""
@@ -1029,9 +795,15 @@ def group_recall(theta, X, y, mask):
     return float(np.mean(predict(theta, X[m]) == 1)) if m.any() else np.nan
 ```
 
-## B.9 `stats.py`
+## `stats.py`
 
-McNemar, Tango score interval, score-based TOST, Holm; also a CLI for b, c, N.
+Paired comparison with the exact target, computed from the discordant counts b and c:
+- McNemar's test: exact if b + c < 25, otherwise chi-square with continuity correction.
+- Tango 90% score interval for the accuracy difference.
+- Score-based TOST equivalence test at ±0.25 pp and ±0.1 pp.
+- `add_holm` applies Holm adjustment across the five splits.
+
+It can also be run on its own, e.g. `python stats.py --b 4 --c 17 --N 8974`.
 
 ```python
 """Paired statistics against the exact target (Section 4.8, Appendix C).
@@ -1138,9 +910,12 @@ if __name__ == "__main__":
     main()
 ```
 
-## B.10 `mia.py`
+## `mia.py`
 
-Likelihood-ratio membership attack (LiRA) with shadow models.
+Likelihood-ratio membership attack:
+- `train_shadows` trains 64 shadow models, each on the retained set plus a random half of the corrupted essays, and records the logit of the corrupted label.
+- `LiRA` fits Gaussians to each essay's IN and OUT values and scores a model by the log-likelihood ratio.
+- `attack_metrics` returns the AUC and the true-positive rate at 1% false-positive rate.
 
 ```python
 """Per-example likelihood-ratio membership attack (LiRA, Carlini et al. 2022), Section 4.8 / 6.8.
@@ -1205,9 +980,15 @@ def attack_metrics(scores, is_member, fpr_level=0.01):
     return dict(auc=float(auc), tpr_at_1pct_fpr=tpr_at)
 ```
 
-## B.11 `certification.py`
+## `certification.py`
 
-Residual bound β, (ε, δ) calculation, batch-size table, sequential removal.
+Certified-removal calculation:
+- `spectral_norm_exact` computes ‖X‖₂ exactly.
+- `beta_bound` computes the residual bound β = γ‖X‖₂‖Xv‖₄².
+- `c_const` gives c for δ = 10⁻⁵, so that ε = cβ/σ.
+- `sigma_table` repeats the deletion for several perturbation sizes σ.
+- `batch_table` shows how β grows with the number of essays removed.
+- `sequential_removal` deletes in batches and recomputes the Hessian after each batch.
 
 ```python
 """Illustrative certified-removal calculation (Sections 4.5, 6.10; Appendices A and F).
@@ -1330,9 +1111,25 @@ def sequential_removal(Xtr, y_noisy, S, Xte, yte, theta_del, lam=C.LAMBDA, divis
     return rows
 ```
 
-## B.12 `experiments.py`
+## `experiments.py`
 
-Every experiment of Sections 3 and 6, writing CSV outputs.
+One function per experiment, each writing CSVs to `results/<name>/`. `run_condition` is the core:
+1. Train the noisy model and cache its Hessian.
+2. Compute the exact deletion and correction retrains.
+3. Run every requested update and baseline.
+4. Evaluate each model against its exact target (detection, fidelity, paired statistics).
+
+`finish` applies Holm adjustment and writes per-split and summary tables. The experiments:
+- `exp_uniform`: 5% uniform noise
+- `exp_sweep`: noise rates from 0.5% to 20%
+- `exp_structured`: structured noise
+- `exp_logo` / `exp_lopo`: held-out generators / held-out prompts
+- `exp_confident`: forget sets estimated by confident learning
+- `exp_mia`: membership inference
+- `exp_representation`: what the frozen representation retains
+- `exp_certification`: certification calculation
+- `exp_timing`: update cost
+- `exp_dataset` / `exp_neardup`: dataset statistics / near-duplicates
 
 ```python
 """All experiments of Sections 3 and 6. Each exp_* function writes CSV files under OUT_DIR/<name>/."""
@@ -1986,9 +1783,9 @@ EXPERIMENTS = dict(dataset=exp_dataset, uniform=exp_uniform, neardup=exp_neardup
                    timing=exp_timing)
 ```
 
-## B.13 `run.py`
+## `run.py`
 
-Command-line entry point.
+Parses the command line, fixes BLAS to one thread for timing, loads the data and runs the selected experiments in order. `--quick` subsamples 6,000 essays for a fast test.
 
 ```python
 """Command-line entry point.
@@ -2046,9 +1843,9 @@ if __name__ == "__main__":
     main()
 ```
 
-## B.14 `requirements.txt`
+## `requirements.txt`
 
-Pinned versions reported in Section 5.
+Package versions used in the paper.
 
 ```text
 numpy==2.5.3
@@ -2057,24 +1854,4 @@ scikit-learn==1.9.1
 statsmodels==0.15.0
 cleanlab==2.9.0
 pandas
-```
-
----
-
-# Part C: Extracting the code from this file
-
-Save the script below as `extract_code.py` in the same folder as this markdown file and run `python extract_code.py`. It writes every file of Part B into `newton_unlearning_code/`. Then copy `dataset.csv` into that folder and follow A.9.
-
-```python
-import re
-import sys
-from pathlib import Path
-
-md = Path(sys.argv[1] if len(sys.argv) > 1 else "Code_and_Documentation.md").read_text(encoding="utf-8")
-out = Path("newton_unlearning_code")
-out.mkdir(exist_ok=True)
-pattern = re.compile(r"^## B\.\d+ `([^`]+)`.*?^`{3}[a-z]*\n(.*?)^`{3}", re.S | re.M)
-for name, code in pattern.findall(md):
-    (out / name).write_text(code, encoding="utf-8")
-    print("wrote", out / name)
 ```
